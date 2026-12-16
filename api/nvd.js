@@ -23,23 +23,61 @@ export default async function handler(req, res) {
       noRejected: "true"
     });
 
-    const response = await fetch(
-      `https://services.nvd.nist.gov/rest/json/cves/2.0?${params}`,
-      {
-        headers: {
-          Accept: "application/json"
-        },
-        signal: AbortSignal.timeout(20000)
-      }
-    );
+    const apiUrl =
+      `https://services.nvd.nist.gov/rest/json/cves/2.0?${params}`;
 
-    const data = await response.json();
+    const response = await fetch(apiUrl, {
+      method: "GET",
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "CyberScope-Threat-Intelligence/1.0"
+      },
+      signal: AbortSignal.timeout(25000)
+    });
 
+    // Read response as text first.
+    const responseText = await response.text();
+
+    // Check HTTP status.
     if (!response.ok) {
-      console.error("NVD error:", data);
+      console.error(
+        "NVD HTTP Error:",
+        response.status,
+        responseText.slice(0, 500)
+      );
 
-      return res.status(response.status).json({
-        error: data.message || "NVD API request failed"
+      return res.status(502).json({
+        error: "NVD API rejected the request",
+        upstreamStatus: response.status,
+        details: responseText.slice(0, 300)
+      });
+    }
+
+    // Prevent empty JSON parsing errors.
+    if (!responseText || !responseText.trim()) {
+      return res.status(502).json({
+        error: "NVD returned an empty response"
+      });
+    }
+
+    // Safely parse JSON.
+    let data;
+
+    try {
+      data = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error("NVD JSON Parse Error:", parseError);
+
+      return res.status(502).json({
+        error: "NVD returned invalid JSON",
+        details: responseText.slice(0, 300)
+      });
+    }
+
+    // Validate NVD response.
+    if (!Array.isArray(data.vulnerabilities)) {
+      return res.status(502).json({
+        error: "Invalid NVD response format"
       });
     }
 
@@ -51,7 +89,7 @@ export default async function handler(req, res) {
     return res.status(200).json(data);
 
   } catch (error) {
-    console.error("NVD server error:", error);
+    console.error("NVD Server Error:", error);
 
     return res.status(502).json({
       error: "Unable to connect to NVD API",
