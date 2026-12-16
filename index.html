@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="CyberScope — a live cybersecurity vulnerability intelligence dashboard powered by NVD and CISA KEV." />
+  <title>CyberScope | Threat Intelligence Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="CyberScope home">
+        <span class="brand-mark"><i class="brand-shield"></i></span>
+        <span>CYBER<span class="brand-light">SCOPE</span><small>THREAT INTELLIGENCE</small></span>
+      </a>
+      <div class="side-label">WORKSPACE</div>
+      <nav class="nav">
+        <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
+        <a class="nav-link" href="#vulnerabilities"><span>⌕</span> Vulnerabilities</a>
+        <a class="nav-link" href="#kev"><span>◈</span> Exploited threats</a>
+      </nav>
+      <div class="side-label sources-label">DATA SOURCES</div>
+      <div class="source-item"><span class="source-dot green"></span><span><b>NVD API</b><small>Vulnerability database</small></span><em id="nvdStatus">Checking</em></div>
+      <div class="source-item"><span class="source-dot green"></span><span><b>CISA KEV</b><small>Known exploited catalog</small></span><em id="kevStatus">Checking</em></div>
+      <div class="sidebar-bottom">
+        <div class="side-note"><span class="pulse"></span> Monitoring public threat data</div>
+        <small>CYBERSCOPE v1.0 · STUDENT PROJECT</small>
+      </div>
+    </aside>
+
+    <main class="main-content" id="overview">
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">SECURITY OPERATIONS / OVERVIEW</div>
+          <h1>Threat intelligence <span>dashboard</span></h1>
+          <p class="subtitle">A real-time view of publicly reported vulnerabilities and exploited threats.</p>
+        </div>
+        <div class="top-actions">
+          <div class="live-pill"><span class="pulse"></span> LIVE MONITOR</div>
+          <button class="icon-button" id="refreshBtn" title="Refresh data" aria-label="Refresh data">↻</button>
+        </div>
+      </header>
+
+      <section class="status-strip">
+        <div><span class="status-indicator"></span><span id="systemStatus">Connecting to public data sources…</span></div>
+        <div class="updated">LAST DATA UPDATE <b id="lastUpdated">—</b></div>
+      </section>
+
+      <section class="metric-grid" aria-label="Dashboard statistics">
+        <article class="metric-card">
+          <div class="metric-top"><span>Total CVEs loaded</span><span class="metric-icon cyan">⌘</span></div>
+          <div class="metric-value" id="totalCves">—</div>
+          <div class="metric-foot"><span class="tiny-dot cyan-bg"></span> Recent NVD records</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-top"><span>Critical vulnerabilities</span><span class="metric-icon red">!</span></div>
+          <div class="metric-value" id="criticalCount">—</div>
+          <div class="metric-foot"><span class="tiny-dot red-bg"></span> CVSS score 9.0–10.0</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-top"><span>High severity</span><span class="metric-icon orange">↗</span></div>
+          <div class="metric-value" id="highCount">—</div>
+          <div class="metric-foot"><span class="tiny-dot orange-bg"></span> CVSS score 7.0–8.9</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-top"><span>CISA KEV catalog</span><span class="metric-icon purple">◈</span></div>
+          <div class="metric-value" id="kevCount">—</div>
+          <div class="metric-foot"><span class="tiny-dot purple-bg"></span> Known exploited entries</div>
+        </article>
+      </section>
+
+      <section class="content-grid">
+        <article class="panel chart-panel">
+          <div class="panel-heading">
+            <div><div class="eyebrow">SEVERITY DISTRIBUTION</div><h2>Vulnerability breakdown</h2></div>
+            <span class="panel-tag">NVD DATA</span>
+          </div>
+          <div class="chart-wrap"><canvas id="severityChart" aria-label="Vulnerability severity doughnut chart"></canvas></div>
+          <div class="chart-legend" id="chartLegend">
+            <span><i class="legend-dot critical"></i>Critical</span><span><i class="legend-dot high"></i>High</span><span><i class="legend-dot medium"></i>Medium</span><span><i class="legend-dot low"></i>Low</span><span><i class="legend-dot unknown"></i>Unknown</span>
+          </div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><div class="eyebrow">THREAT SNAPSHOT</div><h2>What to watch</h2></div><span class="spark-icon">✳</span></div>
+          <div class="insight-main">
+            <div class="insight-number" id="kevShare">—<small>%</small></div>
+            <div><b>Known exploited share</b><p>KEV catalog entries among the recent CVEs currently loaded.</p></div>
+          </div>
+          <div class="insight-divider"></div>
+          <div class="insight-row"><span>Most common severity</span><b id="topSeverity">—</b></div>
+          <div class="insight-row"><span>Newest CVE in results</span><b class="mono" id="newestCve">—</b></div>
+          <div class="insight-row"><span>Refresh interval</span><b>3 seconds (UI)</b></div>
+          <p class="insight-disclaimer">The interface checks for updates regularly. Public vulnerability catalogs change when new records are published, not every few seconds.</p>
+        </article>
+      </section>
+
+      <section class="panel table-panel" id="vulnerabilities">
+        <div class="panel-heading table-heading">
+          <div><div class="eyebrow">VULNERABILITY FEED</div><h2>Recent vulnerabilities</h2><p class="panel-subtitle">Latest records returned by the National Vulnerability Database.</p></div>
+          <span class="result-count" id="resultCount">0 RESULTS</span>
+        </div>
+        <div class="table-controls">
+          <label class="search-box"><span>⌕</span><input id="searchInput" type="search" placeholder="Search CVE ID or description…" autocomplete="off"></label>
+          <select id="severityFilter" aria-label="Filter by severity"><option value="All">All severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option><option>Unknown</option></select>
+          <select id="sortSelect" aria-label="Sort vulnerabilities"><option value="date">Newest first</option><option value="score">Highest CVSS score</option></select>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>VULNERABILITY</th><th>SEVERITY</th><th>CVSS</th><th>PUBLISHED</th><th>EXPLOITED</th><th></th></tr></thead>
+            <tbody id="vulnerabilityTable"><tr><td colspan="6" class="empty-state"><span class="loader"></span> Loading vulnerability records…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="table-footer"><span id="tableMessage">Fetching the latest public records…</span><button id="loadMoreBtn" class="text-button">Load more <span>→</span></button></div>
+      </section>
+
+      <section class="panel kev-panel" id="kev">
+        <div class="panel-heading"><div><div class="eyebrow">CISA KNOWN EXPLOITED VULNERABILITIES</div><h2>Exploited threat watchlist</h2><p class="panel-subtitle">A sample of vulnerabilities CISA identifies as exploited in the wild.</p></div><span class="panel-tag warning-tag">PRIORITY WATCH</span></div>
+        <div class="kev-list" id="kevList"><div class="empty-state"><span class="loader"></span> Loading CISA catalog…</div></div>
+      </section>
+
+      <footer><span>CYBERSCOPE <b>·</b> Built with HTML, CSS & JavaScript</span><span>Data: NVD · CISA KEV <b>·</b> Educational use</span></footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>
