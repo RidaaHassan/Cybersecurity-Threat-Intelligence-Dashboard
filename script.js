@@ -1,25 +1,64 @@
 
-// CyberScope — NVD + CISA KEV threat intelligence dashboard
+// ============================================
+// CYBERSCOPE - THREAT INTELLIGENCE DASHBOARD
+// NVD API + CISA KEV API
+// ============================================
 
-const NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0";
-const KEV_API = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
+const NVD_API = "/api/nvd";
+const KEV_API = "/api/kev";
 
 const PAGE_SIZE = 40;
 const API_REFRESH_MS = 5 * 60 * 1000;
-const UI_REFRESH_MS = 3000;
 
 let vulnerabilities = [];
 let kevIds = new Set();
 let kevCatalog = [];
+
+let totalNvdResults = 0;
 let visibleLimit = PAGE_SIZE;
+
 let severityChart = null;
 let lastApiFetch = 0;
 let isLoading = false;
 let isLoadingMore = false;
-let totalNvdResults = 0;
 
-const $ = (id) => document.getElementById(id);
-const number = (value) => Number(value || 0).toLocaleString();
+const $ = id => document.getElementById(id);
+
+// ============================================
+// HTML ESCAPE
+// ============================================
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+// ============================================
+// DATE FORMAT
+// ============================================
+
+function formatDate(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric"
+  });
+}
+
+// ============================================
+// GET CVSS SEVERITY
+// ============================================
 
 function getSeverity(cve) {
   const metrics = cve.metrics || {};
@@ -31,7 +70,10 @@ function getSeverity(cve) {
     metrics.cvssMetricV2?.[0];
 
   if (!metric) {
-    return { label: "Unknown", score: null };
+    return {
+      label: "Unknown",
+      score: null
+    };
   }
 
   const data = metric.cvssData || {};
@@ -43,87 +85,40 @@ function getSeverity(cve) {
     label =
       score >= 9 ? "Critical" :
       score >= 7 ? "High" :
-      score >= 4 ? "Medium" : "Low";
+      score >= 4 ? "Medium" :
+      "Low";
+  }
+
+  label = label
+    ? label.charAt(0).toUpperCase() + label.slice(1).toLowerCase()
+    : "Unknown";
+
+  if (!["Critical", "High", "Medium", "Low"].includes(label)) {
+    label = "Unknown";
   }
 
   return {
-    label: label
-      ? label[0].toUpperCase() + label.slice(1).toLowerCase()
-      : "Unknown",
+    label,
     score: Number.isFinite(score) ? score : null
   };
 }
 
+// ============================================
+// GET CVE DESCRIPTION
+// ============================================
+
 function getDescription(cve) {
   const descriptions = cve.descriptions || [];
 
-  return descriptions.find(item => item.lang === "en")?.value ||
-    "No English description is available.";
+  return descriptions.find(
+    item => item.lang === "en"
+  )?.value || "No English description available.";
 }
 
-function formatDate(dateString) {
-  if (!dateString) return "—";
+// ============================================
+// NORMALIZE NVD DATA
+// ============================================
 
-  const date = new Date(dateString);
-
-  if (Number.isNaN(date.getTime())) return "—";
-
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric"
-  });
-}
-
-function severityClass(label) {
-  return ({
-    Critical: "sev-critical",
-    High: "sev-high",
-    Medium: "sev-medium",
-    Low: "sev-low"
-  })[label] || "sev-unknown";
-}
-
-// Fetch vulnerability records from NVD
-async function fetchNvd(startIndex = 0) {
-  const params = new URLSearchParams({
-    resultsPerPage: String(PAGE_SIZE),
-    startIndex: String(startIndex),
-    noRejected: "true"
-  });
-
-  const response = await fetch(
-    `${NVD_API}?${params.toString()}`,
-    {
-      headers: {
-        "Accept": "application/json"
-      }
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(`NVD request failed (${response.status})`);
-  }
-
-  return response.json();
-}
-
-// Fetch CISA Known Exploited Vulnerabilities
-async function fetchKev() {
-  const response = await fetch(KEV_API, {
-    headers: {
-      "Accept": "application/json"
-    }
-  });
-
-  if (!response.ok) {
-    throw new Error(`CISA request failed (${response.status})`);
-  }
-
-  return response.json();
-}
-
-// Convert NVD response into dashboard records
 function normalizeNvd(data) {
   return (data.vulnerabilities || []).map(item => {
     const cve = item.cve;
@@ -141,16 +136,99 @@ function normalizeNvd(data) {
   });
 }
 
-// Load initial dashboard data
+// ============================================
+// FETCH NVD DATA THROUGH VERCEL
+// ============================================
+
+async function fetchNvd(startIndex = 0) {
+  const params = new URLSearchParams({
+    resultsPerPage: String(PAGE_SIZE),
+    startIndex: String(startIndex)
+  });
+
+  const response = await fetch(
+    `${NVD_API}?${params.toString()}`
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+
+    throw new Error(
+      error.error || `NVD API error: ${response.status}`
+    );
+  }
+
+  return response.json();
+}
+
+// ============================================
+// FETCH CISA KEV DATA THROUGH VERCEL
+// ============================================
+
+async function fetchKev() {
+  const response = await fetch(KEV_API);
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+
+    throw new Error(
+      error.error || `CISA API error: ${response.status}`
+    );
+  }
+
+  return response.json();
+}
+
+// ============================================
+// STATUS AND NOTIFICATION
+// ============================================
+
+function setStatus(message) {
+  $("systemStatus").textContent = message;
+}
+
+let toastTimer;
+
+function showToast(message) {
+  const toast = $("toast");
+
+  toast.textContent = message;
+  toast.classList.add("show");
+
+  clearTimeout(toastTimer);
+
+  toastTimer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, 3500);
+}
+
+// ============================================
+// DATA SOURCE STATUS
+// ============================================
+
+function setSourceStatus(id, message, success) {
+  const element = $(id);
+
+  element.textContent = message;
+
+  element.style.color = success
+    ? "var(--green)"
+    : "var(--orange)";
+}
+
+// ============================================
+// INITIAL DATA LOADING
+// ============================================
+
 async function loadInitialData() {
   if (isLoading) return;
 
   isLoading = true;
 
-  setStatus("Fetching vulnerability and exploited-threat data…");
+  setStatus("Connecting to NVD and CISA data sources...");
 
-  $("nvdStatus").textContent = "Loading";
-  $("kevStatus").textContent = "Loading";
+  setSourceStatus("nvdStatus", "Loading", false);
+  setSourceStatus("kevStatus", "Loading", false);
 
   try {
     const [nvdResult, kevResult] = await Promise.allSettled([
@@ -158,61 +236,79 @@ async function loadInitialData() {
       fetchKev()
     ]);
 
+    let nvdSuccess = false;
+    let kevSuccess = false;
+
     if (nvdResult.status === "fulfilled") {
-      vulnerabilities = normalizeNvd(nvdResult.value)
-        .sort((a, b) =>
-          new Date(b.published) - new Date(a.published)
-        );
+      const data = nvdResult.value;
+
+      vulnerabilities = normalizeNvd(data);
 
       totalNvdResults = Number(
-        nvdResult.value.totalResults || vulnerabilities.length
+        data.totalResults || vulnerabilities.length
       );
 
-      $("nvdStatus").textContent = "Connected";
-      $("nvdStatus").style.color = "var(--green)";
+      nvdSuccess = true;
+
+      setSourceStatus("nvdStatus", "Connected", true);
+
     } else {
-      $("nvdStatus").textContent = "Unavailable";
-      $("nvdStatus").style.color = "var(--orange)";
-      console.error(nvdResult.reason);
+      console.error("NVD error:", nvdResult.reason);
+
+      setSourceStatus("nvdStatus", "Unavailable", false);
     }
 
     if (kevResult.status === "fulfilled") {
-      kevCatalog = kevResult.value.vulnerabilities || [];
+      const data = kevResult.value;
+
+      kevCatalog = data.vulnerabilities || [];
 
       kevIds = new Set(
         kevCatalog.map(item => item.cveID)
       );
 
-      $("kevStatus").textContent = "Connected";
-      $("kevStatus").style.color = "var(--green)";
+      kevSuccess = true;
+
+      setSourceStatus("kevStatus", "Connected", true);
+
     } else {
-      $("kevStatus").textContent = "Unavailable";
-      $("kevStatus").style.color = "var(--orange)";
-      console.error(kevResult.reason);
+      console.error("CISA error:", kevResult.reason);
+
+      setSourceStatus("kevStatus", "Unavailable", false);
     }
 
-    if (!vulnerabilities.length && !kevCatalog.length) {
+    if (!nvdSuccess && !kevSuccess) {
       throw new Error(
-        "Both data sources could not be reached. Check your internet connection and try again."
+        "Both data sources are unavailable. Check your deployment and API routes."
       );
     }
 
-    lastApiFetch = Date.now();
+    vulnerabilities.sort((a, b) =>
+      new Date(b.published) - new Date(a.published)
+    );
+
     visibleLimit = PAGE_SIZE;
 
-    renderAll();
+    lastApiFetch = Date.now();
 
     $("lastUpdated").textContent =
       new Date().toLocaleTimeString();
 
-    setStatus(
-      "Connected · Public cybersecurity data loaded successfully"
-    );
+    renderAll();
+
+    const connected = [
+      nvdSuccess ? "NVD" : null,
+      kevSuccess ? "CISA" : null
+    ].filter(Boolean).join(" and ");
+
+    setStatus(`Connected · ${connected} data loaded successfully`);
 
     $("tableMessage").textContent =
-      `${vulnerabilities.length.toLocaleString()} of ${totalNvdResults.toLocaleString()} available NVD records loaded.`;
+      `${vulnerabilities.length} of ${totalNvdResults} NVD records loaded.`;
 
   } catch (error) {
+    console.error("Dashboard loading error:", error);
+
     setStatus(error.message);
 
     $("tableMessage").textContent =
@@ -225,11 +321,10 @@ async function loadInitialData() {
   }
 }
 
-function setStatus(message) {
-  $("systemStatus").textContent = message;
-}
+// ============================================
+// METRIC CARDS
+// ============================================
 
-// Update dashboard statistics
 function renderMetrics() {
   const counts = {
     Critical: 0,
@@ -239,35 +334,42 @@ function renderMetrics() {
     Unknown: 0
   };
 
-  vulnerabilities.forEach(v => counts[v.severity]++);
+  vulnerabilities.forEach(v => {
+    counts[v.severity]++;
+  });
 
   $("totalCves").textContent =
-    number(vulnerabilities.length);
+    vulnerabilities.length.toLocaleString();
 
   $("criticalCount").textContent =
-    number(counts.Critical);
+    counts.Critical.toLocaleString();
 
   $("highCount").textContent =
-    number(counts.High);
+    counts.High.toLocaleString();
 
   $("kevCount").textContent =
-    number(kevCatalog.length);
+    kevCatalog.length.toLocaleString();
 
-  const loadedKev = vulnerabilities.filter(
+  const exploitedCount = vulnerabilities.filter(
     v => kevIds.has(v.id)
   ).length;
 
   const share = vulnerabilities.length
-    ? Math.round((loadedKev / vulnerabilities.length) * 100)
+    ? Math.round(
+        exploitedCount / vulnerabilities.length * 100
+      )
     : 0;
 
-  $("kevShare").innerHTML = `${share}<small>%</small>`;
+  $("kevShare").innerHTML =
+    `${share}<small>%</small>`;
 
   const top = Object.entries(counts)
     .sort((a, b) => b[1] - a[1])[0];
 
   $("topSeverity").textContent =
-    top && top[1] ? `${top[0]} (${top[1]})` : "No data";
+    top && top[1]
+      ? `${top[0]} (${top[1]})`
+      : "No data";
 
   $("newestCve").textContent =
     vulnerabilities[0]?.id || "—";
@@ -275,67 +377,83 @@ function renderMetrics() {
   renderChart(counts);
 }
 
-// Create severity chart
+// ============================================
+// SEVERITY CHART
+// ============================================
+
 function renderChart(counts) {
   if (typeof Chart === "undefined") {
-    $("chartLegend").innerHTML =
-      "<span>Chart library unavailable — statistics are still shown below.</span>";
     return;
   }
-
-  const canvas = $("severityChart");
 
   if (severityChart) {
     severityChart.destroy();
   }
 
-  severityChart = new Chart(canvas, {
-    type: "doughnut",
+  severityChart = new Chart(
+    $("severityChart"),
+    {
+      type: "doughnut",
 
-    data: {
-      labels: Object.keys(counts),
+      data: {
+        labels: Object.keys(counts),
 
-      datasets: [{
-        data: Object.values(counts),
+        datasets: [{
+          data: Object.values(counts),
 
-        backgroundColor: [
-          "#ff647c",
-          "#ffad66",
-          "#eacb70",
-          "#52d6e8",
-          "#65748b"
-        ],
+          backgroundColor: [
+            "#ff647c",
+            "#ffad66",
+            "#eacb70",
+            "#52d6e8",
+            "#65748b"
+          ],
 
-        borderColor: "#101a2a",
-        borderWidth: 4,
-        hoverOffset: 5
-      }]
-    },
+          borderColor: "#101a2a",
+          borderWidth: 4,
+          hoverOffset: 5
+        }]
+      },
 
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      cutout: "72%",
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "72%",
 
-      plugins: {
-        legend: {
-          display: false
-        },
-
-        tooltip: {
-          backgroundColor: "#07111e",
-          titleColor: "#edf4ff",
-          bodyColor: "#a9b8cb",
-          padding: 10
+        plugins: {
+          legend: {
+            display: false
+          }
         }
       }
     }
-  });
+  );
 }
 
-// Search, filter and sort vulnerabilities
+// ============================================
+// SEVERITY CSS CLASS
+// ============================================
+
+function severityClass(label) {
+  const classes = {
+    Critical: "sev-critical",
+    High: "sev-high",
+    Medium: "sev-medium",
+    Low: "sev-low"
+  };
+
+  return classes[label] || "sev-unknown";
+}
+
+// ============================================
+// SEARCH, FILTER AND SORT
+// ============================================
+
 function filteredVulnerabilities() {
-  const query = $("searchInput").value.trim().toLowerCase();
+  const query = $("searchInput").value
+    .trim()
+    .toLowerCase();
+
   const severity = $("severityFilter").value;
   const sort = $("sortSelect").value;
 
@@ -345,38 +463,49 @@ function filteredVulnerabilities() {
       v.id.toLowerCase().includes(query) ||
       v.description.toLowerCase().includes(query);
 
-    return matchesQuery &&
-      (severity === "All" || v.severity === severity);
+    const matchesSeverity =
+      severity === "All" ||
+      severity === v.severity;
+
+    return matchesQuery && matchesSeverity;
   });
 
-  rows.sort((a, b) =>
-    sort === "score"
-      ? (b.score ?? -1) - (a.score ?? -1)
-      : new Date(b.published) - new Date(a.published)
-  );
+  rows.sort((a, b) => {
+    if (sort === "score") {
+      return (b.score ?? -1) - (a.score ?? -1);
+    }
+
+    return new Date(b.published) -
+      new Date(a.published);
+  });
 
   return rows;
 }
 
-// Display vulnerability table
+// ============================================
+// VULNERABILITY TABLE
+// ============================================
+
 function renderTable() {
   const rows = filteredVulnerabilities();
+
   const shown = rows.slice(0, visibleLimit);
 
   $("resultCount").textContent =
     `${rows.length} RESULTS`;
 
-  $("loadMoreBtn").disabled =
-    isLoadingMore ||
+  const noMoreRecords =
     vulnerabilities.length >= totalNvdResults;
 
-  $("loadMoreBtn").innerHTML = isLoadingMore
-    ? "Loading…"
-    : (
-      vulnerabilities.length >= totalNvdResults
+  $("loadMoreBtn").disabled =
+    isLoadingMore || noMoreRecords;
+
+  $("loadMoreBtn").textContent =
+    isLoadingMore
+      ? "Loading..."
+      : noMoreRecords
         ? "All records loaded"
-        : 'Load more <span>→</span>'
-    );
+        : "Load more →";
 
   if (!shown.length) {
     $("vulnerabilityTable").innerHTML = `
@@ -386,63 +515,68 @@ function renderTable() {
         </td>
       </tr>
     `;
+
     return;
   }
 
-  $("vulnerabilityTable").innerHTML = shown.map(v => {
-    const exploited = kevIds.has(v.id);
+  $("vulnerabilityTable").innerHTML =
+    shown.map(v => {
+      const exploited = kevIds.has(v.id);
 
-    return `
-      <tr>
-        <td>
-          <a class="cve-link"
-             href="${v.url}"
-             target="_blank"
-             rel="noopener noreferrer">
-            ${escapeHtml(v.id)}
-          </a>
+      return `
+        <tr>
 
-          <div class="cve-desc"
-               title="${escapeHtml(v.description)}">
-            ${escapeHtml(v.description)}
-          </div>
-        </td>
+          <td>
+            <a class="cve-link"
+               href="${v.url}"
+               target="_blank"
+               rel="noopener noreferrer">
+              ${escapeHtml(v.id)}
+            </a>
 
-        <td>
-          <span class="severity ${severityClass(v.severity)}">
-            ${escapeHtml(v.severity)}
-          </span>
-        </td>
+            <div class="cve-desc">
+              ${escapeHtml(v.description)}
+            </div>
+          </td>
 
-        <td class="score">
-          ${v.score === null ? "—" : v.score.toFixed(1)}
-        </td>
+          <td>
+            <span class="severity ${severityClass(v.severity)}">
+              ${escapeHtml(v.severity)}
+            </span>
+          </td>
 
-        <td>${formatDate(v.published)}</td>
+          <td class="score">
+            ${v.score === null ? "—" : v.score.toFixed(1)}
+          </td>
 
-        <td>
-          ${
-            exploited
-              ? '<span class="kev-yes">● YES</span>'
-              : '<span class="kev-no">— NO</span>'
-          }
-        </td>
+          <td>${formatDate(v.published)}</td>
 
-        <td>
-          <a class="row-open"
-             href="${v.url}"
-             target="_blank"
-             rel="noopener noreferrer"
-             aria-label="Open ${escapeHtml(v.id)}">
-            ↗
-          </a>
-        </td>
-      </tr>
-    `;
-  }).join("");
+          <td>
+            ${
+              exploited
+                ? '<span class="kev-yes">● YES</span>'
+                : '<span class="kev-no">— NO</span>'
+            }
+          </td>
+
+          <td>
+            <a class="row-open"
+               href="${v.url}"
+               target="_blank"
+               rel="noopener noreferrer">
+              ↗
+            </a>
+          </td>
+
+        </tr>
+      `;
+    }).join("");
 }
 
-// Display CISA KEV watchlist
+// ============================================
+// CISA KEV WATCHLIST
+// ============================================
+
 function renderKev() {
   const recent = [...kevCatalog]
     .sort((a, b) =>
@@ -453,9 +587,10 @@ function renderKev() {
   if (!recent.length) {
     $("kevList").innerHTML = `
       <div class="empty-state">
-        CISA KEV data is not available right now.
+        No CISA KEV records are currently available.
       </div>
     `;
+
     return;
   }
 
@@ -477,22 +612,22 @@ function renderKev() {
       </div>
 
       <p>
-        ${escapeHtml(
-          item.vulnerabilityName ||
-          item.shortDescription ||
-          "Known exploited vulnerability"
-        )}
+        ${escapeHtml(item.vulnerabilityName || item.shortDescription || "Known exploited vulnerability")}
       </p>
 
       <small>
-        ${escapeHtml(item.vendorProject || "Vendor not specified")}
+        ${escapeHtml(item.vendorProject || "Unknown vendor")}
         ·
-        ${escapeHtml(item.product || "Product not specified")}
+        ${escapeHtml(item.product || "Unknown product")}
       </small>
 
     </article>
   `).join("");
 }
+
+// ============================================
+// RENDER COMPLETE DASHBOARD
+// ============================================
 
 function renderAll() {
   renderMetrics();
@@ -500,51 +635,11 @@ function renderAll() {
   renderKev();
 }
 
-// Prevent HTML injection in API-provided text
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[char]);
-}
+// ============================================
+// LOAD MORE NVD RECORDS
+// ============================================
 
-// Toast notifications
-let toastTimer;
-
-function showToast(message) {
-  const toast = $("toast");
-
-  toast.textContent = message;
-  toast.classList.add("show");
-
-  clearTimeout(toastTimer);
-
-  toastTimer = setTimeout(
-    () => toast.classList.remove("show"),
-    3600
-  );
-}
-
-// Search event
-$("searchInput").addEventListener("input", () => {
-  visibleLimit = PAGE_SIZE;
-  renderTable();
-});
-
-// Severity filter event
-$("severityFilter").addEventListener("change", () => {
-  visibleLimit = PAGE_SIZE;
-  renderTable();
-});
-
-// Sorting event
-$("sortSelect").addEventListener("change", renderTable);
-
-// Load more button
-$("loadMoreBtn").addEventListener("click", async () => {
+async function loadMore() {
   if (
     isLoadingMore ||
     vulnerabilities.length >= totalNvdResults
@@ -556,72 +651,91 @@ $("loadMoreBtn").addEventListener("click", async () => {
   renderTable();
 
   try {
-    const nextPage = await fetchNvd(vulnerabilities.length);
-    const extra = normalizeNvd(nextPage);
+    const data = await fetchNvd(vulnerabilities.length);
+
+    const extra = normalizeNvd(data);
 
     const knownIds = new Set(
-      vulnerabilities.map(item => item.id)
+      vulnerabilities.map(v => v.id)
     );
 
-    vulnerabilities = vulnerabilities
-      .concat(extra.filter(item => !knownIds.has(item.id)))
-      .sort((a, b) =>
-        new Date(b.published) - new Date(a.published)
-      );
+    const uniqueRecords = extra.filter(
+      v => !knownIds.has(v.id)
+    );
+
+    vulnerabilities.push(...uniqueRecords);
 
     totalNvdResults = Number(
-      nextPage.totalResults || totalNvdResults
+      data.totalResults || totalNvdResults
+    );
+
+    vulnerabilities.sort((a, b) =>
+      new Date(b.published) - new Date(a.published)
     );
 
     visibleLimit += PAGE_SIZE;
 
     $("tableMessage").textContent =
-      `${vulnerabilities.length.toLocaleString()} of ${totalNvdResults.toLocaleString()} available NVD records loaded.`;
+      `${vulnerabilities.length} of ${totalNvdResults} NVD records loaded.`;
 
   } catch (error) {
-    showToast(
-      `Could not load more records: ${error.message}`
-    );
+    console.error("Load more error:", error);
+
+    showToast(error.message);
 
   } finally {
     isLoadingMore = false;
     renderAll();
   }
+}
+
+// ============================================
+// EVENT LISTENERS
+// ============================================
+
+$("searchInput").addEventListener("input", () => {
+  visibleLimit = PAGE_SIZE;
+  renderTable();
 });
 
-// Refresh button
+$("severityFilter").addEventListener("change", () => {
+  visibleLimit = PAGE_SIZE;
+  renderTable();
+});
+
+$("sortSelect").addEventListener("change", () => {
+  renderTable();
+});
+
+$("loadMoreBtn").addEventListener("click", loadMore);
+
 $("refreshBtn").addEventListener("click", async () => {
+  if (isLoading) return;
+
   await loadInitialData();
 
   if (lastApiFetch) {
-    showToast("Dashboard data refreshed.");
+    showToast("Dashboard refreshed successfully.");
   }
 });
 
-// Update interface clock every 3 seconds
+// ============================================
+// AUTOMATIC API REFRESH
+// ============================================
+
 setInterval(() => {
-  const stamp = new Date().toLocaleTimeString();
-  const time = $("lastUpdated");
-
-  if (lastApiFetch) {
-    time.title =
-      `Last successful API fetch: ${new Date(lastApiFetch).toLocaleString()}`;
-  }
-
-  const status = $("systemStatus");
-
-  if (status.textContent.startsWith("Connected")) {
-    status.textContent =
-      `Connected · Monitoring public data · ${stamp}`;
-  }
-}, UI_REFRESH_MS);
-
-// Initial data load
-loadInitialData();
-
-// Refresh API data every 5 minutes
-setInterval(() => {
-  if (Date.now() - lastApiFetch >= API_REFRESH_MS) {
+  if (
+    !isLoading &&
+    !isLoadingMore &&
+    lastApiFetch &&
+    Date.now() - lastApiFetch >= API_REFRESH_MS
+  ) {
     loadInitialData();
   }
-}, API_REFRESH_MS);
+}, 30000);
+
+// ============================================
+// START DASHBOARD
+// ============================================
+
+loadInitialData();
